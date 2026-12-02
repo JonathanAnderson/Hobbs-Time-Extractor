@@ -66,10 +66,14 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Hobbs Time")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showImporter.toggle() } label: {
-                        Image(systemName: "plus.circle.fill")
+                        Label("Import CSVs", systemImage: "plus.circle.fill")
+                            .labelStyle(.iconOnly)
                             .imageScale(.large)
                     }
                 }
@@ -85,14 +89,17 @@ struct ContentView: View {
                         Button {
                             withAnimation { sortAscending.toggle() }
                         } label: {
-                            Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                            Label(sortAscending ? "Show newest first" : "Show oldest first",
+                                  systemImage: sortAscending ? "arrow.up" : "arrow.down")
+                                .labelStyle(.iconOnly)
                         }
                     }
                     ToolbarItem(placement: .automatic) {
                         Button(role: .destructive) {
                             withAnimation { records.removeAll() }
                         } label: {
-                            Image(systemName: "trash")
+                            Label("Clear flights", systemImage: "trash")
+                                .labelStyle(.iconOnly)
                         }
                     }
                 }
@@ -198,31 +205,40 @@ struct ContentView: View {
 // MARK: - Subviews
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "airplane.circle")
-                .font(.system(size: 72))
-                .foregroundStyle(.quaternary)
-            Text("No Flights")
-                .font(.title2.weight(.semibold))
-            Text("Import Garmin G1000 or G3X CSV logs.\nColumns are detected automatically.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button {
-                showImporter.toggle()
-            } label: {
-                Label("Import CSVs", systemImage: "plus.circle.fill")
-                    .font(.body.weight(.semibold))
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 12)
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(systemName: "airplane.circle")
+                        .font(.system(size: 72))
+                        .foregroundStyle(.quaternary)
+                    Text("No Flights")
+                        .font(.title2.weight(.semibold))
+                    Text("Import Garmin G1000 or G3X CSV logs. Columns are detected automatically.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button { showImporter.toggle() } label: {
+                        Label("Import CSVs", systemImage: "plus.circle.fill")
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
-            .buttonStyle(.borderedProminent)
-            .padding(.top, 4)
-            Spacer()
-            Spacer()
         }
-        .padding(.horizontal, 32)
+    }
+
+    private var flightCountLabel: some View {
+        Text("\(records.count) flight\(records.count == 1 ? "" : "s")")
+            .foregroundStyle(.secondary)
+    }
+
+    private var totalHoursLabel: some View {
+        Text(String(format: "%.1f h total", totalHours))
+            .fontWeight(.semibold)
     }
 
     private var flightList: some View {
@@ -230,6 +246,7 @@ struct ContentView: View {
             Section {
                 ForEach(sorted) { record in
                     FlightRow(record: record)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                 }
                 .onDelete { indexSet in
                     let items = sorted
@@ -239,12 +256,18 @@ struct ContentView: View {
             }
 
             Section {
-                HStack {
-                    Text("\(records.count) flight\(records.count == 1 ? "" : "s")")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(String(format: "%.1f h total", totalHours))
-                        .fontWeight(.semibold)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        flightCountLabel
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 16)
+                        totalHoursLabel
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        flightCountLabel
+                        totalHoursLabel
+                    }
                 }
                 #if os(macOS)
                 .font(.system(size: 13 * fontScale))
@@ -261,13 +284,16 @@ struct ContentView: View {
 
 struct FlightRow: View {
     let record: FlightRecord
+    @State private var showDetails = false
     @Environment(\.fontScale) private var fontScale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var summaryColumnWidth: CGFloat = 68
+    @ScaledMetric(relativeTo: .caption) private var timeLabelWidth: CGFloat = 48
 
     private var flight: FlightTime { record.flight }
     private var isParsed: Bool { flight.onDutyEpoch > 0 }
 
-    // Returns an explicit-size font on macOS (so fontScale takes effect),
-    // or the semantic equivalent on iOS (which respects Dynamic Type).
     private func sf(size: CGFloat, weight: Font.Weight = .regular,
                     mono: Bool = false, fallback: Font) -> Font {
         #if os(macOS)
@@ -278,7 +304,6 @@ struct FlightRow: View {
         #endif
     }
 
-    // UTC epoch → 4-digit HHMM string, e.g. 1504. Returns "----" when epoch is 0.
     private func hhmm(_ epoch: Int) -> String {
         guard epoch > 0 else { return "----" }
         let s = (epoch + 30) % 86400
@@ -286,79 +311,199 @@ struct FlightRow: View {
     }
 
     private var displayName: String {
-        var n = flight.fileName
-        if n.lowercased().hasSuffix(".csv") { n = String(n.dropLast(4)) }
-        return n
+        var name = flight.fileName
+        if name.lowercased().hasSuffix(".csv") { name = String(name.dropLast(4)) }
+        return name
+    }
+
+    private var headerLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+    }
+
+    private var detailLayout: AnyLayout {
+        // Use the current view's size class, which changes as Duo opens or resizes.
+        horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            // Filename + Hobbs
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation { showDetails.toggle() }
+            } label: {
+                compactSummary
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(eventAccessibilitySummary)
+            .accessibilityHint(showDetails ? "Hide flight details" : "Show flight details")
+
+            if showDetails {
+                Divider()
                 Text(displayName)
-                    .font(sf(size: 13, weight: .medium, fallback: .subheadline.weight(.medium)))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 8)
+                    .font(sf(size: 11, fallback: .caption2))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if isParsed {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        HStack(alignment: .lastTextBaseline, spacing: 2) {
-                            Text(flight.dt)
-                                .font(sf(size: 20, weight: .semibold, mono: true, fallback: .title3.weight(.semibold).monospacedDigit()))
-                                .foregroundStyle(.tint)
-                            Text("h")
-                                .font(sf(size: 12, weight: .medium, fallback: .footnote.weight(.medium)))
+                    detailLayout {
+                        VStack(alignment: .leading, spacing: 4) {
+                            routeLabel
+                            Text(flight.date)
+                                .font(sf(size: 10, fallback: .caption2))
                                 .foregroundStyle(.secondary)
                         }
-                        Text("Hobbs")
-                            .font(sf(size: 10, fallback: .caption2))
-                            .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        timeDetails
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else {
-                    Text("—")
-                        .font(.title3.monospacedDigit())
-                        .foregroundStyle(.tertiary)
                 }
             }
+        }
+    }
 
-            if isParsed {
-                // Compact HHMM Zulu summary: Out Off On In Beg End
-                Text("Out:\(hhmm(flight.timeOutEpoch))  Off:\(hhmm(flight.timeOffEpoch))  On:\(hhmm(flight.timeOnEpoch))  In:\(hhmm(flight.timeInEpoch))  Beg:\(hhmm(flight.onDutyEpoch))  End:\(hhmm(flight.offDutyEpoch))")
-                    .font(sf(size: 10, mono: true, fallback: .caption2.monospacedDigit()))
-                    .foregroundStyle(.secondary)
-                routeLabel
-                Text(flight.date)
-                    .font(sf(size: 10, fallback: .caption2))
-                    .foregroundStyle(.tertiary)
-                timeRow("Hobbs",  flight.onDuty,  flight.offDuty)
-                if flight.timeOutEpoch > 0 || flight.timeInEpoch > 0 {
-                    timeRow("Engine", flight.timeOut, flight.timeIn)
-                        .help("Detected using \(flight.engineSignal.label) > \(Int(flight.engineSignal.threshold)) \(flight.engineSignal.units)")
-                } else {
-                    debugRow("Engine", engineDebug)
+    private var compactSummary: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            headerLayout {
+                Text(displayName)
+                    .font(sf(size: 12, weight: .medium, fallback: .caption.weight(.medium)))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    hobbsLabel
+                    Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                if flight.timeOffEpoch > 0 || flight.timeOnEpoch > 0 {
-                    timeRow("Flight", flight.timeOffEpoch > 0 ? "≈\(flight.timeOff)" : "—",
-                            flight.timeOnEpoch > 0 ? "≈\(flight.timeOn)" : "—")
-                        .help(flight.flightDetectionNote)
-                    if flight.timeOffEpoch == 0 || flight.timeOnEpoch == 0 {
-                        Text(flight.timeOffEpoch == 0 ? "First takeoff not observed" : "Final landing not observed")
-                            .font(sf(size: 10, fallback: .caption2))
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    debugRow("Flight", flightDebug)
+                .fixedSize()
+            }
+            if isParsed {
+                compactMetadata
+                eventSummary
+                if flight.timeOffEpoch == 0 || flight.timeOnEpoch == 0 {
+                    Text(flight.timeOffEpoch == 0 && flight.timeOnEpoch == 0
+                         ? "No flight boundaries observed"
+                         : flight.timeOffEpoch == 0 ? "First takeoff not observed" : "Final landing not observed")
+                        .font(sf(size: 10, fallback: .caption2))
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("Could not read Garmin date, time, and UTC offset columns.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 4)
+        .foregroundStyle(.primary)
     }
 
-    // MARK: - Debug strings
+    private var compactMetadata: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                compactRoute
+                Text("\(flight.date) · UTC").foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 2) {
+                compactRoute
+                Text("\(flight.date) · UTC").foregroundStyle(.secondary)
+            }
+        }
+        .font(sf(size: 10, fallback: .caption2))
+    }
+
+    @ViewBuilder
+    private var compactRoute: some View {
+        if let departure = record.departure, let arrival = record.arrival {
+            Text("\(departure.identifier) → \(arrival.identifier)")
+                .fontWeight(.semibold)
+                .foregroundStyle(.tint)
+        }
+    }
+
+    @ViewBuilder
+    private var hobbsLabel: some View {
+        if isParsed {
+            HStack(alignment: .lastTextBaseline, spacing: 2) {
+                Text(flight.dt)
+                    .font(sf(size: 15, weight: .semibold, mono: true, fallback: .footnote.weight(.semibold).monospacedDigit()))
+                    .foregroundStyle(.tint)
+                Text("h Hobbs")
+                    .font(sf(size: 10, fallback: .caption2))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Hobbs \(flight.dt) hours")
+        } else {
+            Text("—")
+                .font(.title3.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var eventSummary: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: summaryColumnWidth * fontScale), alignment: .leading)],
+                  alignment: .leading, spacing: 2) {
+            event("Out", flight.timeOutEpoch, description: "Engine start")
+            event("Off", flight.timeOffEpoch, description: "Estimated first takeoff", estimated: true)
+            event("On", flight.timeOnEpoch, description: "Estimated final landing", estimated: true)
+            event("In", flight.timeInEpoch, description: "Engine stop")
+            event("Beg", flight.onDutyEpoch, description: "Recording begins")
+            event("End", flight.offDutyEpoch, description: "Recording ends")
+        }
+        .font(sf(size: 10, mono: true, fallback: .caption2.monospacedDigit()))
+        .foregroundStyle(.secondary)
+    }
+
+    private func event(_ label: String, _ epoch: Int, description: String, estimated: Bool = false) -> some View {
+        Text("\(label):\(estimated && epoch > 0 ? "≈" : "")\(hhmm(epoch))")
+            .fixedSize()
+            .accessibilityLabel(epoch > 0 ? "\(description), \(hhmm(epoch)) UTC" : "\(description), not observed")
+    }
+
+    private var eventAccessibilitySummary: String {
+        guard isParsed else { return "Could not read Garmin date, time, and UTC offset columns" }
+        // Lazy grid children aren't automatically included in a button's spoken label.
+        let events = [
+            ("Engine start", flight.timeOutEpoch),
+            ("Estimated first takeoff", flight.timeOffEpoch),
+            ("Estimated final landing", flight.timeOnEpoch),
+            ("Engine stop", flight.timeInEpoch),
+            ("Recording begins", flight.onDutyEpoch),
+            ("Recording ends", flight.offDutyEpoch)
+        ]
+        return events.map { description, epoch in
+            epoch > 0 ? "\(description), \(hhmm(epoch)) UTC" : "\(description), not observed"
+        }.joined(separator: "; ")
+    }
+
+    private var timeDetails: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            timeRow("Hobbs", flight.onDuty, flight.offDuty)
+            if flight.timeOutEpoch > 0 || flight.timeInEpoch > 0 {
+                timeRow("Engine", flight.timeOut, flight.timeIn)
+                    .help("Detected using \(flight.engineSignal.label) > \(Int(flight.engineSignal.threshold)) \(flight.engineSignal.units)")
+            } else {
+                debugRow("Engine", engineDebug)
+            }
+            if flight.timeOffEpoch > 0 || flight.timeOnEpoch > 0 {
+                timeRow("Flight", flight.timeOffEpoch > 0 ? "≈\(flight.timeOff)" : "—",
+                        flight.timeOnEpoch > 0 ? "≈\(flight.timeOn)" : "—")
+                    .help(flight.flightDetectionNote)
+                if flight.timeOffEpoch == 0 || flight.timeOnEpoch == 0 {
+                    Text(flight.timeOffEpoch == 0 ? "First takeoff not observed" : "Final landing not observed")
+                        .font(sf(size: 10, fallback: .caption2))
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                debugRow("Flight", flightDebug)
+            }
+        }
+    }
 
     private var engineDebug: String {
         let f = flight
@@ -371,29 +516,47 @@ struct FlightRow: View {
         flight.flightDetectionNote.isEmpty ? "No sustained flight detected" : flight.flightDetectionNote
     }
 
-    // MARK: - Row helpers
-
     private func timeRow(_ label: String, _ start: String, _ end: String) -> some View {
-        HStack(spacing: 4) {
-            Text(label)
-                .frame(width: 48 * fontScale, alignment: .leading)
-                .foregroundStyle(.secondary)
-            Text(start)
-                .monospacedDigit()
-            Text("→")
-                .foregroundStyle(.tertiary)
-            Text(end)
-                .monospacedDigit()
-            Text("UTC")
-                .foregroundStyle(.tertiary)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(label)
+                    .frame(minWidth: timeLabelWidth * fontScale, alignment: .leading)
+                    .foregroundStyle(.secondary)
+                timeRange(start, end)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).foregroundStyle(.secondary)
+                timeRange(start, end)
+            }
         }
         .font(sf(size: 11, fallback: .caption))
     }
 
+    private func timeRange(_ start: String, _ end: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                Text(start)
+                Text("→").foregroundStyle(.secondary)
+                Text(end)
+                Text("UTC").foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(start) UTC")
+                Text("→ \(end) UTC")
+            }
+        }
+        .monospacedDigit()
+    }
+
     private func debugRow(_ label: String, _ info: String) -> some View {
-        HStack(alignment: .top, spacing: 4) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 4))
+        return layout {
             Text(label)
-                .frame(width: 48 * fontScale, alignment: .leading)
+                .frame(minWidth: timeLabelWidth * fontScale, alignment: .leading)
                 .foregroundStyle(.secondary)
             Text(info)
                 .foregroundStyle(.orange)
@@ -405,23 +568,32 @@ struct FlightRow: View {
     @ViewBuilder
     private var routeLabel: some View {
         if let dep = record.departure, let arr = record.arrival {
-            HStack(spacing: 4) {
-                Text(dep.identifier)
-                if let d = record.departureDistanceKm {
-                    Text(String(format: "%.1fkm", d))
-                        .foregroundStyle(.tertiary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    airportLabel(dep.identifier, distance: record.departureDistanceKm)
+                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    airportLabel(arr.identifier, distance: record.arrivalDistanceKm)
                 }
-                Image(systemName: "arrow.right")
-                    .imageScale(.small)
-                    .foregroundStyle(.tertiary)
-                Text(arr.identifier)
-                if let d = record.arrivalDistanceKm {
-                    Text(String(format: "%.1fkm", d))
-                        .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    airportLabel(dep.identifier, distance: record.departureDistanceKm)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                        airportLabel(arr.identifier, distance: record.arrivalDistanceKm)
+                    }
                 }
             }
             .font(sf(size: 11, weight: .semibold, fallback: .caption.weight(.semibold)))
             .foregroundStyle(.tint)
+        }
+    }
+
+    private func airportLabel(_ identifier: String, distance: Double?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(identifier)
+            if let distance {
+                Text(String(format: "%.1fkm", distance)).foregroundStyle(.secondary)
+            }
         }
     }
 }

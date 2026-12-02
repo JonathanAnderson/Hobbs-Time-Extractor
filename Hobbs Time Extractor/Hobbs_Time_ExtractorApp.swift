@@ -7,20 +7,6 @@
 
 import SwiftUI
 
-#if canImport(UIKit)
-import UIKit
-
-// Required on iPhone (iOS 16+) for portrait-upside-down to be honoured at runtime.
-class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        supportedInterfaceOrientationsFor window: UIWindow?
-    ) -> UIInterfaceOrientationMask {
-        [.portrait, .portraitUpsideDown]
-    }
-}
-#endif
-
 // MARK: - FontSizeManager
 
 final class FontSizeManager: ObservableObject {
@@ -43,17 +29,13 @@ final class FontSizeManager: ObservableObject {
 
 @main
 struct Hobbs_Time_ExtractorApp: App {
-    #if canImport(UIKit)
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    #endif
-
     @StateObject private var fontSizeManager = FontSizeManager()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .frame(minWidth: 380, minHeight: 260)
 #if os(macOS)
+                .frame(minWidth: 380, minHeight: 260)
                 .environment(\.fontScale, fontSizeManager.scale)
 #endif
         }

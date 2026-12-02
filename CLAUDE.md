@@ -10,6 +10,8 @@ Hobbs Time Extractor is a SwiftUI app (iOS 18+, macOS 15+) that parses Garmin G1
 
 Open `Hobbs Time Extractor.xcodeproj` in Xcode and use the standard build/run workflow (`Cmd+B` / `Cmd+R`). The project targets both iOS and macOS (universal app).
 
+For the full iPhone Duo display experience, build with the iOS 27.1 SDK or later. `SDKROOT = auto` selects the installed SDK; deployment targets remain iOS 18 and macOS 15. Both build configurations support all iPhone/iPad orientations and omit `UIRequiresFullScreen` so the app can participate in resizing and multitasking. Adapt layout to available space and size classes, and respect asymmetric safe areas. Verify closed/open/folded poses, rotation, and inner-display Split View in Device Hub. See Apple's [iPhone Duo preparation guide](https://developer.apple.com/iphone-duo/prepare/) and [layout guidance](https://developer.apple.com/videos/play/tech-talks/111461/).
+
 Run `./tests/run.sh` on a Mac with Swift installed for parser and flight-track regression tests. It compiles the production parser, flight analyzer, and synthetic fixtures into a temporary standalone executable without Xcode project changes or external dependencies.
 
 ## Architecture
@@ -29,6 +31,8 @@ Main source files in `Hobbs Time Extractor/`:
 - **AirportBinaryReader.swift** — loads `faa_airports.bin` from the app bundle and exposes `nearestAirport(latitudeDegrees:longitudeDegrees:airports:)` using unit-vector dot-product search. `AirportRecord` stores pre-computed unit vector components for O(n) nearest-neighbor lookup.
 
 - **ContentView.swift** — SwiftUI view. `FlightRecord` wraps `FlightTime` with nearest departure/arrival `AirportRecord` and distances in km. The list shows all six event times, a route label (`KEYE 0.5km → KGYY 0.7km`), and Hobbs duration. When engine or flight events aren't detected, an orange debug row shows diagnostic values.
+
+  Rows are compact by default, showing the filename, a single-line Hobbs duration, route identifiers/date, and all six event times with UTC context and estimated-flight markers. Tap a row to reveal the full filename, airport distances, detailed time ranges, and diagnostics. Missing flight boundaries and parse failures remain visible while collapsed. Rows adapt to the current horizontal size class and Dynamic Type size: expanded details sit side by side at regular widths and stack in compact layouts or at accessibility text sizes. Event fields, time ranges, routes, and totals wrap or stack when their content does not fit; the empty state scrolls in short layouts. A single `ContentView`, `NavigationStack`, and `List` retain import, sorting, and file-picker state as the window resizes or Duo folds and unfolds.
 
 - **Hobbs_Time_ExtractorApp.swift** — `@main` entry, single `WindowGroup`.
 
